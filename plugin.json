@@ -98,6 +98,15 @@
             "en": "Update DNS record"
           }
         },
+        "preview_delete_dns_record": {
+          "server": "cloudflare",
+          "risk": "read",
+          "label": {
+            "zh": "查看待删除的解析记录",
+            "en": "Preview DNS record deletion"
+          },
+          "internal": true
+        },
         "delete_dns_record": {
           "server": "cloudflare",
           "risk": "delete",
@@ -105,7 +114,7 @@
             "zh": "删除解析记录",
             "en": "Delete DNS record"
           },
-          "previewTool": "get_dns_record"
+          "previewTool": "preview_delete_dns_record"
         },
         "get_zone_settings": {
           "server": "cloudflare",

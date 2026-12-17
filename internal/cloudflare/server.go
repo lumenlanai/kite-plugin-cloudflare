@@ -69,13 +69,12 @@ func New(do Requester) (*server.Server, error) {
 				credential := &OpsCredential{token: []byte(fields.Token)}
 				defer clear(credential.token)
 
-				// These connectors do not consume a frozen preview for a write and
-				// declare no reconcilable tools. The host owns confirmation.
 				var callID string
 				_ = json.Unmarshal(call.Meta[server.MetaCallID], &callID)
 				result, err := connector.Call(ctx, credential, call.Name, call.Arguments, callID)
 				if err != nil {
-					return server.Result{}, toolFailure(err)
+					_, hasFrozenPreview := call.Meta[server.MetaPreview]
+					return server.Result{}, toolFailure(err, hasFrozenPreview)
 				}
 				content, err := json.Marshal(map[string]string{"type": "text", "text": string(result)})
 				if err != nil {
@@ -93,11 +92,16 @@ type toolError string
 func (e toolError) Error() string { return string(e) }
 func (e toolError) Code() string  { return string(e) }
 
-func toolFailure(err error) error {
+func toolFailure(err error, hasFrozenPreview bool) error {
 	var upstream *UpstreamError
 	switch {
 	case errors.Is(err, ErrInput):
 		return toolError("mcp_input_invalid")
+	case errors.Is(err, errDNSRecordNotFound):
+		if hasFrozenPreview {
+			return toolError("ops_preview_stale")
+		}
+		return toolError("not_found")
 	case errors.As(err, &upstream):
 		switch upstream.VendorCode {
 		case "ops_readback_mismatch":

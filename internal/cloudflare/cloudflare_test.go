@@ -179,6 +179,8 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 	const record = `{"id":"record-fixture","zone_id":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1"}`
 	const dns = zone + "/dns_records"
+	recordBody, recordStatus := record, http.StatusOK
+	var dnsReads, dnsDeletes int
 	usageCalls := 0
 	plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
 		switch req.Method + " " + req.URL.Path {
@@ -201,7 +203,11 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			}
 			return response(http.StatusOK, `{"success":true,"result":[`+record+`],"result_info":{"total_pages":3,"total_count":101}}`), nil
 		case "GET " + dns + "/record-fixture":
-			return ok(record[:len(record)-1] + fmt.Sprintf(`,"echo":%q}`, base64.StdEncoding.EncodeToString([]byte(fixtureToken)))), nil
+			dnsReads++
+			if recordStatus != http.StatusOK {
+				return response(recordStatus, `{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`), nil
+			}
+			return ok(recordBody[:len(recordBody)-1] + fmt.Sprintf(`,"echo":%q}`, base64.StdEncoding.EncodeToString([]byte(fixtureToken)))), nil
 		case "POST " + dns:
 			checkBody(t, req, `{"name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`)
 			return ok(record), nil
@@ -209,6 +215,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			checkBody(t, req, `{"content":"192.0.2.2"}`)
 			return ok(strings.ReplaceAll(record, "192.0.2.1", "192.0.2.2")), nil
 		case "DELETE " + dns + "/record-fixture":
+			dnsDeletes++
 			return ok(`{"id":"record-fixture"}`), nil
 		}
 		return nil, fmt.Errorf("unexpected Cloudflare request %s %s", req.Method, req.URL.Path)
@@ -221,12 +228,55 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		{"get_dns_record", recordArgs, record[:len(record)-1] + `,"echo":"[已隐藏]"}`},
 		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`, record},
 		{"update_dns_record", `{"zoneId":"zone-fixture","recordId":"record-fixture","content":"192.0.2.2"}`, strings.ReplaceAll(record, "192.0.2.1", "192.0.2.2")},
-		{"delete_dns_record", recordArgs, `{"id":"record-fixture"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assertJSON(t, success(t, plugin, test.name, test.args), test.want)
 		})
 	}
+	t.Run("delete_dns_record", func(t *testing.T) {
+		const tool = "preview_delete_dns_record"
+		const wantPreview = `{"summary":{"zh":"删除解析记录","en":"Delete DNS record"},"lines":[],` +
+			`"deletes":[{"kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
+
+		readsBefore := dnsReads
+		preview := success(t, plugin, tool, recordArgs)
+		assertJSON(t, preview, wantPreview)
+		if dnsReads != readsBefore+1 || dnsDeletes != 0 {
+			t.Fatalf("preview must read the record once without deleting it, got %d reads and %d deletes",
+				dnsReads-readsBefore, dnsDeletes)
+		}
+		recordBody = strings.Replace(record, `"zone_id":"zone-fixture",`, "", 1)
+		assertJSON(t, success(t, plugin, tool, recordArgs), wantPreview)
+
+		for _, test := range []struct{ name, old, replacement string }{
+			{"wrong_zone", `"zone_id":"zone-fixture"`, `"zone_id":"other-zone"`},
+			{"wrong_record", `"id":"record-fixture"`, `"id":"other-record"`},
+			{"blank_name", `"name":"www.example.test"`, `"name":"  "`},
+			{"blank_type", `"type":"A"`, `"type":"  "`},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				recordBody = strings.Replace(record, test.old, test.replacement, 1)
+				assertCode(t, plugin, tool, recordArgs, "ops_upstream_rejected")
+			})
+		}
+
+		recordBody, recordStatus = record, http.StatusNotFound
+		assertCode(t, plugin, tool, recordArgs, "not_found")
+		stale := invoke(t, plugin, tool, recordArgs, preview)
+		if !stale.IsError {
+			t.Fatalf("404 with a frozen preview must fail, got %s", stale.StructuredContent)
+		}
+		assertJSON(t, stale.StructuredContent, `{"code":"ops_preview_stale"}`)
+		if dnsDeletes != 0 {
+			t.Fatalf("preview failures must not delete a record, got %d deletes", dnsDeletes)
+		}
+
+		recordStatus = http.StatusOK
+		assertJSON(t, success(t, plugin, "delete_dns_record", recordArgs), `{"id":"record-fixture"}`)
+		if dnsDeletes != 1 {
+			t.Fatalf("expected one DNS delete, got %d", dnsDeletes)
+		}
+	})
 	billing := success(t, plugin, "get_billing", `{}`)
 	for _, want := range []string{`"status":"ok"`, `"monthToDate":{"amountMinor":113,"currency":"USD"}`, `"lastMonth":{"amountMinor":113,"currency":"USD"}`, `"label":"DNS"`} {
 		if !strings.Contains(string(billing), want) {
@@ -268,9 +318,13 @@ type toolReply struct {
 	IsError           bool              `json:"isError"`
 }
 
-func invoke(t *testing.T, plugin *server.Server, name, args string) toolReply {
+func invoke(t *testing.T, plugin *server.Server, name, args string, frozenPreview json.RawMessage) toolReply {
 	t.Helper()
-	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s,"_meta":{"com.lumenlan.kite/credentials":{"token":%q}}}}`, name, args, fixtureToken)
+	extraMeta := ""
+	if len(frozenPreview) > 0 {
+		extraMeta = fmt.Sprintf(`,%q:%s`, server.MetaPreview, frozenPreview)
+	}
+	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s,"_meta":{"com.lumenlan.kite/credentials":{"token":%q}%s}}}`, name, args, fixtureToken, extraMeta)
 	raw := plugin.Handle(t.Context(), []byte(request))
 	var reply struct {
 		Result toolReply       `json:"result"`
@@ -284,7 +338,7 @@ func invoke(t *testing.T, plugin *server.Server, name, args string) toolReply {
 
 func success(t *testing.T, plugin *server.Server, name, args string) json.RawMessage {
 	t.Helper()
-	reply := invoke(t, plugin, name, args)
+	reply := invoke(t, plugin, name, args, nil)
 	if reply.IsError || len(reply.Content) != 1 {
 		t.Fatalf("%s: %s", name, reply.StructuredContent)
 	}
@@ -301,7 +355,7 @@ func success(t *testing.T, plugin *server.Server, name, args string) json.RawMes
 
 func assertCode(t *testing.T, plugin *server.Server, name, args, code string) {
 	t.Helper()
-	reply := invoke(t, plugin, name, args)
+	reply := invoke(t, plugin, name, args, nil)
 	if !reply.IsError {
 		t.Fatalf("%s: expected error %s, got %s", name, code, reply.StructuredContent)
 	}

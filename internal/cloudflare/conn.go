@@ -33,9 +33,10 @@ type UpstreamError struct {
 }
 
 var (
-	errBadReply    = errors.New("invalid ops upstream response")
-	ErrInput       = errors.New("mcp_input_invalid")
-	ErrUnknownTool = errors.New("mcp_tool_unknown")
+	errDNSRecordNotFound = errors.New("DNS record not found during deletion preview")
+	errBadReply          = errors.New("invalid ops upstream response")
+	ErrInput             = errors.New("mcp_input_invalid")
+	ErrUnknownTool       = errors.New("mcp_tool_unknown")
 )
 
 const responseLimit = 1 << 20
@@ -84,12 +85,12 @@ func (tr transport) request(req *http.Request, credential *OpsCredential) (int, 
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
-	if err != nil {
-		return 0, nil, err
-	}
 	defer clear(body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
 	if len(body) > responseLimit {
-		return 0, nil, errBadReply
+		return resp.StatusCode, nil, errBadReply
 	}
 	if len(bytes.TrimSpace(body)) == 0 || resp.StatusCode == http.StatusNoContent {
 		return resp.StatusCode, []byte("{}"), nil

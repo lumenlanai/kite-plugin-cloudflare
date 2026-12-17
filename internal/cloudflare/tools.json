@@ -164,6 +164,29 @@
     }
   },
   {
+    "name": "preview_delete_dns_record",
+    "label": {
+      "zh": "查看待删除的解析记录",
+      "en": "Preview DNS record deletion"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "recordId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId",
+        "recordId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "delete_dns_record",
     "label": {
       "zh": "删除解析记录",

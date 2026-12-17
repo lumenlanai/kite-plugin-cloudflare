@@ -25,9 +25,10 @@ type cloudflareZone struct {
 }
 
 type cloudflareResponse struct {
-	Success bool            `json:"success"`
-	Result  json.RawMessage `json:"result"`
-	Info    struct {
+	httpStatus int
+	Success    bool            `json:"success"`
+	Result     json.RawMessage `json:"result"`
+	Info       struct {
 		Total int `json:"total_count"`
 		Pages int `json:"total_pages"`
 	} `json:"result_info"`
@@ -47,6 +48,15 @@ type cloudflareDNS struct {
 
 func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, args json.RawMessage, _ string) (json.RawMessage, error) {
 	switch tool {
+	case "preview_delete_dns_record":
+		var input struct {
+			ZoneID   string `json:"zoneId"`
+			RecordID string `json:"recordId"`
+		}
+		if err := decodeArgs(args, &input); err != nil {
+			return nil, err
+		}
+		return c.dns(ctx, cred, tool, input.ZoneID, input.RecordID, cloudflareDNS{}, 1)
 	case "get_zone_settings", "set_ssl_mode", "set_always_use_https", "set_origin_pull",
 		"issue_origin_certificate", "list_origin_certificates", "preview_revoke_origin_certificate", "revoke_origin_certificate":
 		return c.tls(ctx, cred, tool, args)
@@ -143,7 +153,7 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 			return nil, ErrInput
 		}
 		method = http.MethodPost
-	case "get_dns_record", "delete_dns_record", "update_dns_record":
+	case "get_dns_record", "delete_dns_record", "preview_delete_dns_record", "update_dns_record":
 		if !validPathID(record) {
 			return nil, ErrInput
 		}
@@ -159,10 +169,16 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 		body, _ = json.Marshal(input)
 	}
 	result, err := c.json(ctx, cred, method, path, body, nil)
+	if tool == "preview_delete_dns_record" && result.httpStatus == http.StatusNotFound {
+		return nil, errDNSRecordNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
-	if tool == "list_dns_records" {
+	switch tool {
+	case "preview_delete_dns_record":
+		return dnsDeletionPreview(result.Result, zone, record)
+	case "list_dns_records":
 		next := ""
 		if page < result.Info.Pages {
 			next = strconv.Itoa(page + 1)
@@ -170,6 +186,31 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 		return json.Marshal(map[string]any{"rows": result.Result, "next": next, "total": result.Info.Total})
 	}
 	return result.Result, nil
+}
+
+func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessage, error) {
+	var target struct {
+		ID, Name, Type, Content string
+		ZoneID                  string `json:"zone_id"`
+	}
+	if json.Unmarshal(raw, &target) != nil || target.ID != record ||
+		(target.ZoneID != "" && target.ZoneID != zone) ||
+		strings.TrimSpace(target.Name) == "" || strings.TrimSpace(target.Type) == "" {
+		return nil, errBadReply
+	}
+	return json.Marshal(struct {
+		Summary LocalText        `json:"summary"`
+		Lines   []LocalText      `json:"lines"`
+		Deletes []OpsPreviewItem `json:"deletes"`
+	}{
+		Summary: LocalText{ZH: "删除解析记录", EN: "Delete DNS record"},
+		Lines:   []LocalText{},
+		Deletes: []OpsPreviewItem{{
+			Kind:   "dns_record",
+			Name:   target.Name,
+			Detail: &LocalText{ZH: target.Type + "，" + target.Content, EN: target.Type + ", " + target.Content},
+		}},
+	})
 }
 
 func (c cloudflare) zones(ctx context.Context, cred *OpsCredential, page int) ([]cloudflareZone, cloudflareResponse, error) {
@@ -185,6 +226,7 @@ func (c cloudflare) json(ctx context.Context, cred *OpsCredential, method, path 
 		return envelope, err
 	}
 	status, data, err := c.request(req, cred)
+	envelope.httpStatus = status
 	if err != nil {
 		return envelope, err
 	}
