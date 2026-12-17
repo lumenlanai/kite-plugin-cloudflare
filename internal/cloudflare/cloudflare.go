@@ -193,7 +193,10 @@ func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessa
 		ID, Name, Type, Content string
 		ZoneID                  string `json:"zone_id"`
 	}
-	if json.Unmarshal(raw, &target) != nil || target.ID != record ||
+	if json.Unmarshal(raw, &target) != nil {
+		return nil, errUncertainOutcome
+	}
+	if target.ID != record ||
 		(target.ZoneID != "" && target.ZoneID != zone) ||
 		strings.TrimSpace(target.Name) == "" || strings.TrimSpace(target.Type) == "" {
 		return nil, errBadReply
@@ -231,7 +234,10 @@ func (c cloudflare) json(ctx context.Context, cred *OpsCredential, method, path 
 		return envelope, err
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return envelope, errBadReply
+		if status < 200 || status >= 300 {
+			return envelope, &UpstreamError{Status: status}
+		}
+		return envelope, errUncertainOutcome
 	}
 	if status < 200 || status >= 300 || !envelope.Success {
 		failure := &UpstreamError{Status: status}
@@ -246,7 +252,7 @@ func (c cloudflare) json(ctx context.Context, cred *OpsCredential, method, path 
 		return envelope, failure
 	}
 	if result != nil && json.Unmarshal(envelope.Result, result) != nil {
-		return envelope, errBadReply
+		return envelope, errUncertainOutcome
 	}
 	return envelope, nil
 }

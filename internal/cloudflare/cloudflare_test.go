@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/lumenlanai/kite/pluginsdk/server"
 )
@@ -287,6 +289,36 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		t.Fatalf("billing made %d usage calls, want 2", usageCalls)
 	}
 	assertCode(t, plugin, "get_dns_record", `{"zoneId":"zone-fixture","recordId":"wrong-record"}`, "ops_upstream_rejected")
+
+	for _, tc := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"503", `{"success":false,"errors":[{"code":1001}]}`, "ops_outcome_unknown", http.StatusServiceUnavailable},
+		{"truncated JSON", `{"success":true,"result":`, "ops_outcome_unknown", http.StatusOK},
+		{"incomplete body", "", "ops_outcome_unknown", http.StatusOK},
+		{"oversized body", strings.Repeat(" ", 1<<20) + "{}", "ops_outcome_unknown", http.StatusOK},
+		{"connection interrupted", "", "ops_outcome_unknown", 0},
+		{"mapped 4xx", `{"success":false,"errors":[{"code":10000}]}`, "ops_permission_denied", http.StatusBadRequest},
+		{"mapped 503", `{"success":false,"errors":[{"code":10000}]}`, "ops_permission_denied", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
+				if req.Method != http.MethodPost || req.URL.Path != dns {
+					t.Fatal("expected a DNS creation request")
+				}
+				if tc.status == 0 {
+					return nil, &url.Error{Op: "Post", Err: io.ErrUnexpectedEOF}
+				}
+				var body io.Reader = strings.NewReader(tc.body)
+				if tc.name == "incomplete body" {
+					body = iotest.ErrReader(io.ErrUnexpectedEOF)
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(body)}, nil
+			})
+			assertCode(t, plugin, "create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1"}`, tc.code)
+		})
+	}
 }
 
 func fixturePlugin(t *testing.T, do Requester) *server.Server {

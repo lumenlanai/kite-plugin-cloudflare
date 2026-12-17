@@ -112,6 +112,11 @@ func toolFailure(err error, hasFrozenPreview bool) error {
 		if upstream.Status == http.StatusUnauthorized || upstream.Status == http.StatusForbidden {
 			return toolError("ops_permission_denied")
 		}
+		if upstream.Status >= 500 {
+			return toolError("ops_outcome_unknown")
+		}
+	case errors.Is(err, errUncertainOutcome), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return toolError("ops_outcome_unknown")
 	}
 	return toolError("ops_upstream_rejected")
 }
