@@ -210,6 +210,8 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 				return response(recordStatus, `{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`), nil
 			}
 			return ok(recordBody[:len(recordBody)-1] + fmt.Sprintf(`,"echo":%q}`, base64.StdEncoding.EncodeToString([]byte(fixtureToken)))), nil
+		case "GET " + dns + "/wrong-record":
+			return response(http.StatusBadRequest, `{"result":null,"success":false,"errors":[{"code":81044,"message":"Record does not exist."}],"messages":[]}`), nil
 		case "POST " + dns:
 			checkBody(t, req, `{"name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`)
 			return ok(record), nil
