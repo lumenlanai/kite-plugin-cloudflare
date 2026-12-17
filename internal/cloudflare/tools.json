@@ -1,0 +1,405 @@
+[
+  {
+    "name": "get_account",
+    "label": {
+      "zh": "查看账号",
+      "en": "Get account"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_billing",
+    "label": {
+      "zh": "查看用量费用",
+      "en": "Get usage costs"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_resources",
+    "label": {
+      "zh": "查看域名",
+      "en": "List zones"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_dns_records",
+    "label": {
+      "zh": "查看解析记录",
+      "en": "List DNS records"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_dns_record",
+    "label": {
+      "zh": "查看解析记录详情",
+      "en": "Get DNS record"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "recordId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId",
+        "recordId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_dns_record",
+    "label": {
+      "zh": "添加解析记录",
+      "en": "Create DNS record"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "ttl": {
+          "type": "integer"
+        },
+        "proxied": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "zoneId",
+        "name",
+        "type",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_dns_record",
+    "label": {
+      "zh": "修改解析记录",
+      "en": "Update DNS record"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "recordId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "ttl": {
+          "type": "integer"
+        },
+        "proxied": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "zoneId",
+        "recordId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "preview_delete_dns_record",
+    "label": {
+      "zh": "查看待删除的解析记录",
+      "en": "Preview DNS record deletion"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "recordId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId",
+        "recordId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_dns_record",
+    "label": {
+      "zh": "删除解析记录",
+      "en": "Delete DNS record"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "recordId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId",
+        "recordId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_zone_settings",
+    "label": {
+      "zh": "查看网站 HTTPS 与回源认证",
+      "en": "Read site HTTPS and origin authentication"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_ssl_mode",
+    "label": {
+      "zh": "设置源站加密模式",
+      "en": "Set origin encryption mode"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "full",
+            "strict"
+          ]
+        }
+      },
+      "required": [
+        "zoneId",
+        "mode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_always_use_https",
+    "label": {
+      "zh": "设置强制使用 HTTPS",
+      "en": "Set HTTPS redirects"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "zoneId",
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "set_origin_pull",
+    "label": {
+      "zh": "设置全局回源认证",
+      "en": "Set Global Authenticated Origin Pulls"
+    },
+    "description": {
+      "zh": "切换全局回源认证。共享客户端证书验证请求来自 Cloudflare 网络。源站的主机名白名单控制服务哪些域名。严格加密模式校验源站服务端证书。",
+      "en": "Toggle Global Authenticated Origin Pulls. The shared client certificate authenticates the Cloudflare network. The origin hostname allowlist controls which domains the server serves. Full (strict) verifies the origin server certificate."
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "zoneId",
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "issue_origin_certificate",
+    "label": {
+      "zh": "签发源站证书",
+      "en": "Issue origin certificate"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "csr": {
+          "type": "string",
+          "description": "Public certificate signing request only.",
+          "maxLength": 12000
+        },
+        "hostnames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 200
+        },
+        "validityDays": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "zoneId",
+        "csr",
+        "hostnames",
+        "validityDays"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_origin_certificates",
+    "label": {
+      "zh": "查看源站证书",
+      "en": "List origin certificates"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zoneId": {
+          "type": "string"
+        },
+        "cursor": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "zoneId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "preview_revoke_origin_certificate",
+    "label": {
+      "zh": "查看待吊销的证书",
+      "en": "Preview certificate revocation"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "certId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "certId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "revoke_origin_certificate",
+    "label": {
+      "zh": "吊销源站证书",
+      "en": "Revoke origin certificate"
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "certId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "certId"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
