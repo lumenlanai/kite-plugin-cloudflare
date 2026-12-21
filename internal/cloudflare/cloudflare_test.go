@@ -183,6 +183,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 	const dns = zone + "/dns_records"
 	firstRecord := strings.Replace(record, "record-fixture", "first-record", 1)
 	recordBody, recordStatus := record, http.StatusOK
+	dnsListForbidden := false
 	var dnsLists, dnsReads, dnsDeletes int
 	usageCalls := 0
 	plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
@@ -202,6 +203,9 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			return ok(`[{"BilledCost":1.125,"BillingCurrency":"USD","ServiceName":"DNS"}]`), nil
 		case "GET " + dns:
 			dnsLists++
+			if dnsListForbidden {
+				return response(http.StatusForbidden, `{"success":false,"errors":[{"code":10000}]}`), nil
+			}
 			switch req.URL.RawQuery {
 			case "per_page=50&page=1":
 				return response(http.StatusOK, `{"success":true,"result":[`+firstRecord+`],"result_info":{"total_pages":3,"total_count":101}}`), nil
@@ -255,6 +259,11 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		if dnsLists != before+3 {
 			t.Fatalf("three resource pages made %d DNS requests, want 3", dnsLists-before)
 		}
+		dnsListForbidden = true
+		defer func() { dnsListForbidden = false }()
+		assertJSON(t, success(t, plugin, "list_resources", `{}`),
+			`{"status":"partial","code":"ops_permission_denied","total":0,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`)
+		assertCode(t, plugin, "list_resources", `{"kind":"dns_record"}`, "ops_permission_denied")
 	})
 	t.Run("delete_dns_record", func(t *testing.T) {
 		const tool = "preview_delete_dns_record"
@@ -275,6 +284,9 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		for _, args := range []string{
 			`{}`, `{"zoneId":"zone-fixture"}`, `{"id":"record-fixture"}`, `{"id":"/record-fixture"}`,
 			`{"id":"zone-fixture/"}`, `{"id":"zone-fixture/record-fixture/extra"}`,
+			`{"id":" zone-fixture/record-fixture"}`, `{"id":"zone-fixture/ "}`,
+			`{"zoneId":"zone-fixture","recordId":"record-fixture\u00a0"}`,
+			`{"zoneId":"zone-fixture\u0001","recordId":"record-fixture"}`,
 			`{"id":"zone-fixture/record-fixture","zoneId":"zone-fixture"}`,
 			`{"id":"zone-fixture/record-fixture","zoneId":"zone-fixture","recordId":"record-fixture"}`,
 		} {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type cloudflare struct{ transport }
@@ -190,35 +191,45 @@ func (c cloudflare) resources(ctx context.Context, cred *OpsCredential, kind, cu
 	if kind == "" && dnsPage == 1 {
 		view.Rows = append(view.Rows, zoneResource(zone))
 	}
+	if zoneIndex+1 < len(zones) {
+		view.Next = fmt.Sprintf("%d:%d:1", zonePage, zoneIndex+1)
+	}
 	var records []struct {
 		ID, Name, Type string
 		ZoneID         string `json:"zone_id"`
 	}
 	dns, err := c.dnsRecords(ctx, cred, zone.ID, dnsPage, &records)
-	if err != nil {
-		return nil, err
-	}
-	for _, record := range records {
-		if !validPathID(record.ID) || (record.ZoneID != "" && record.ZoneID != zone.ID) ||
-			strings.TrimSpace(record.Name) == "" || strings.TrimSpace(record.Type) == "" {
-			return nil, errBadReply
+	dnsRows := make([]OpsResource, 0, len(records))
+	if err == nil {
+		for _, record := range records {
+			if !validPathID(record.ID) || (record.ZoneID != "" && record.ZoneID != zone.ID) ||
+				strings.TrimSpace(record.Name) == "" || strings.TrimSpace(record.Type) == "" {
+				err = errBadReply
+				break
+			}
+			dnsRows = append(dnsRows, OpsResource{
+				ID: zone.ID + "/" + record.ID, Kind: "dns_record", Name: record.Name + " · " + record.Type,
+				Actions: []string{"delete"},
+			})
 		}
-		view.Rows = append(view.Rows, OpsResource{
-			ID: zone.ID + "/" + record.ID, Kind: "dns_record", Name: record.Name + " · " + record.Type,
-			Actions: []string{"delete"},
-		})
 	}
+	if err != nil {
+		if kind == "dns_record" {
+			return nil, err
+		}
+		view.Status = "partial"
+		view.Code = toolFailure(err, false).Error()
+		return json.Marshal(view)
+	}
+	view.Rows = append(view.Rows, dnsRows...)
 	if response.Info.Total == 1 {
 		view.Total = dns.Info.Total
 		if kind == "" {
 			view.Total++
 		}
 	}
-	switch {
-	case dnsPage < dns.Info.Pages && dnsPage < maxPage:
+	if dnsPage < dns.Info.Pages && dnsPage < maxPage {
 		view.Next = fmt.Sprintf("%d:%d:%d", zonePage, zoneIndex, dnsPage+1)
-	case zoneIndex+1 < len(zones):
-		view.Next = fmt.Sprintf("%d:%d:1", zonePage, zoneIndex+1)
 	}
 	return json.Marshal(view)
 }
@@ -228,7 +239,12 @@ func zoneResource(zone cloudflareZone) OpsResource {
 }
 
 func validPathID(id string) bool {
-	return id != "" && len(id) <= 255 && id != "." && id != ".." && !strings.ContainsAny(id, "/\\?#%")
+	if id == "" || len(id) > 255 || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%") {
+		return false
+	}
+	return strings.IndexFunc(id, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) == -1
 }
 
 func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, record string, input cloudflareDNS, page int) (json.RawMessage, error) {
