@@ -2,9 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"reflect"
 	"testing"
 
 	"github.com/lumenlanai/kite/pluginsdk/contract"
+	"github.com/lumenlanai/kite/pluginsdk/manifest"
 	"github.com/lumenlanai/kite/pluginsdk/server"
 )
 
@@ -45,4 +49,45 @@ func TestContract(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestResourceActionManifest(t *testing.T) {
+	pluginJSON, err := os.ReadFile("plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpJSON, err := os.ReadFile("mcp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Parse(pluginJSON, mcpJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Protocol != "1.1" {
+		t.Fatalf("plugin protocol = %q, want 1.1", m.Protocol)
+	}
+	want := map[string]*manifest.ResourceAction{
+		"delete_dns_record": {Action: "delete", Kinds: []string{"dns_record"}, Arguments: map[string]json.RawMessage{
+			"id": json.RawMessage(`"$id"`),
+		}},
+	}
+	got := make(map[string]*manifest.ResourceAction)
+	for name, tool := range m.Tools {
+		if tool.ResourceAction != nil {
+			got[name] = tool.ResourceAction
+		}
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected resource actions: %+v", got)
+	}
+
+	const badTool = "delete_dns_record"
+	tool := m.Tools[badTool]
+	tool.Risk = "write"
+	m.Tools[badTool] = tool
+	var invalid *manifest.InputError
+	if err := m.Validate(); !errors.As(err, &invalid) || invalid.Field != "tools."+badTool+".resourceAction" {
+		t.Fatalf("invalid action risk returned %v", err)
+	}
 }
