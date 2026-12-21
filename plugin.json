@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "cloudflare",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Sites, DNS and usage costs",
   "author": {
     "name": "Lumenlan"
@@ -10,7 +10,7 @@
   "repository": "https://github.com/lumenlanai/kite-plugin-cloudflare",
   "extensions": {
     "com.lumenlan.kite": {
-      "protocol": "1.0",
+      "protocol": "1.1",
       "toolPrefix": "cloudflare",
       "displayName": {
         "zh": "Cloudflare",
@@ -61,8 +61,8 @@
           "server": "cloudflare",
           "risk": "read",
           "label": {
-            "zh": "查看域名",
-            "en": "List zones"
+            "zh": "查看域名与解析记录",
+            "en": "List zones and DNS records"
           },
           "role": "resources"
         },
@@ -108,6 +108,15 @@
           "internal": true
         },
         "delete_dns_record": {
+          "resourceAction": {
+            "action": "delete",
+            "kinds": [
+              "dns_record"
+            ],
+            "arguments": {
+              "id": "$id"
+            }
+          },
           "server": "cloudflare",
           "risk": "delete",
           "label": {

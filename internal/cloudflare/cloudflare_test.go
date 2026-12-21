@@ -181,8 +181,10 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 	const record = `{"id":"record-fixture","zone_id":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1"}`
 	const dns = zone + "/dns_records"
+	firstRecord := strings.Replace(record, "record-fixture", "first-record", 1)
 	recordBody, recordStatus := record, http.StatusOK
-	var dnsReads, dnsDeletes int
+	dnsListForbidden := false
+	var dnsLists, dnsReads, dnsDeletes int
 	usageCalls := 0
 	plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
 		switch req.Method + " " + req.URL.Path {
@@ -200,10 +202,18 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			}
 			return ok(`[{"BilledCost":1.125,"BillingCurrency":"USD","ServiceName":"DNS"}]`), nil
 		case "GET " + dns:
-			if req.URL.RawQuery != "per_page=50&page=2" {
+			dnsLists++
+			if dnsListForbidden {
+				return response(http.StatusForbidden, `{"success":false,"errors":[{"code":10000}]}`), nil
+			}
+			switch req.URL.RawQuery {
+			case "per_page=50&page=1":
+				return response(http.StatusOK, `{"success":true,"result":[`+firstRecord+`],"result_info":{"total_pages":3,"total_count":101}}`), nil
+			case "per_page=50&page=2":
+				return response(http.StatusOK, `{"success":true,"result":[`+record+`],"result_info":{"total_pages":3,"total_count":101}}`), nil
+			default:
 				return nil, fmt.Errorf("unexpected DNS list query")
 			}
-			return response(http.StatusOK, `{"success":true,"result":[`+record+`],"result_info":{"total_pages":3,"total_count":101}}`), nil
 		case "GET " + dns + "/record-fixture":
 			dnsReads++
 			if recordStatus != http.StatusOK {
@@ -227,7 +237,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 	const recordArgs = `{"zoneId":"zone-fixture","recordId":"record-fixture"}`
 	for _, test := range []struct{ name, args, want string }{
 		{"get_account", `{}`, `{"account":"Fixture"}`},
-		{"list_resources", `{}`, `{"status":"ok","total":2,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`},
+		{"list_resources", `{"kind":"domain"}`, `{"status":"ok","total":2,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`},
 		{"list_dns_records", `{"zoneId":"zone-fixture","cursor":"2"}`, `{"rows":[` + record + `],"next":"3","total":101}`},
 		{"get_dns_record", recordArgs, record[:len(record)-1] + `,"echo":"[已隐藏]"}`},
 		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`, record},
@@ -237,8 +247,27 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			assertJSON(t, success(t, plugin, test.name, test.args), test.want)
 		})
 	}
+	t.Run("resource record pagination", func(t *testing.T) {
+		before := dnsLists
+		assertJSON(t, success(t, plugin, "list_resources", `{}`),
+			`{"status":"ok","total":0,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]},`+
+				`{"id":"zone-fixture/first-record","kind":"dns_record","name":"www.example.test · A","state":"","actions":["delete"]}],"next":"1:0:2","fetchedAt":""}`)
+		assertJSON(t, success(t, plugin, "list_resources", `{"cursor":"1:0:2"}`),
+			`{"status":"ok","total":0,"rows":[{"id":"zone-fixture/record-fixture","kind":"dns_record","name":"www.example.test · A","state":"","actions":["delete"]}],"next":"1:0:3","fetchedAt":""}`)
+		assertJSON(t, success(t, plugin, "list_resources", `{"kind":"dns_record"}`),
+			`{"status":"ok","total":0,"rows":[{"id":"zone-fixture/first-record","kind":"dns_record","name":"www.example.test · A","state":"","actions":["delete"]}],"next":"1:0:2","fetchedAt":""}`)
+		if dnsLists != before+3 {
+			t.Fatalf("three resource pages made %d DNS requests, want 3", dnsLists-before)
+		}
+		dnsListForbidden = true
+		defer func() { dnsListForbidden = false }()
+		assertJSON(t, success(t, plugin, "list_resources", `{}`),
+			`{"status":"partial","code":"ops_permission_denied","total":0,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`)
+		assertCode(t, plugin, "list_resources", `{"kind":"dns_record"}`, "ops_permission_denied")
+	})
 	t.Run("delete_dns_record", func(t *testing.T) {
 		const tool = "preview_delete_dns_record"
+		const combined = `{"id":"zone-fixture/record-fixture"}`
 		const wantPreview = `{"summary":{"zh":"删除解析记录","en":"Delete DNS record"},"lines":[],` +
 			`"deletes":[{"kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
 
@@ -251,6 +280,19 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		}
 		recordBody = strings.Replace(record, `"zone_id":"zone-fixture",`, "", 1)
 		assertJSON(t, success(t, plugin, tool, recordArgs), wantPreview)
+		assertJSON(t, success(t, plugin, tool, combined), wantPreview)
+		for _, args := range []string{
+			`{}`, `{"zoneId":"zone-fixture"}`, `{"id":"record-fixture"}`, `{"id":"/record-fixture"}`,
+			`{"id":"zone-fixture/"}`, `{"id":"zone-fixture/record-fixture/extra"}`,
+			`{"id":" zone-fixture/record-fixture"}`, `{"id":"zone-fixture/ "}`,
+			`{"zoneId":"zone-fixture","recordId":"record-fixture\u00a0"}`,
+			`{"zoneId":"zone-fixture\u0001","recordId":"record-fixture"}`,
+			`{"id":"zone-fixture/record-fixture","zoneId":"zone-fixture"}`,
+			`{"id":"zone-fixture/record-fixture","zoneId":"zone-fixture","recordId":"record-fixture"}`,
+		} {
+			assertCode(t, plugin, tool, args, "mcp_input_invalid")
+			assertCode(t, plugin, "delete_dns_record", args, "mcp_input_invalid")
+		}
 
 		for _, test := range []struct{ name, old, replacement string }{
 			{"wrong_zone", `"zone_id":"zone-fixture"`, `"zone_id":"other-zone"`},
@@ -279,6 +321,10 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		assertJSON(t, success(t, plugin, "delete_dns_record", recordArgs), `{"id":"record-fixture"}`)
 		if dnsDeletes != 1 {
 			t.Fatalf("expected one DNS delete, got %d", dnsDeletes)
+		}
+		assertJSON(t, success(t, plugin, "delete_dns_record", combined), `{"id":"record-fixture"}`)
+		if dnsDeletes != 2 {
+			t.Fatalf("expected a second DNS delete for the same target, got %d", dnsDeletes)
 		}
 	})
 	billing := success(t, plugin, "get_billing", `{}`)

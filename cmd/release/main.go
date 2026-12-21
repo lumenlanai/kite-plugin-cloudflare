@@ -79,8 +79,8 @@ func build(dist, tag string, hasTag bool) error {
 		return fmt.Errorf("decode plugin.json: %w", err)
 	}
 	protocol := info.Extensions[extensionID].Protocol
-	if !namePattern.MatchString(info.Name) || !versionPattern.MatchString(info.Version) || protocol != "1.0" {
-		return errors.New("plugin.json must specify a valid name, version, and protocol 1.0")
+	if !namePattern.MatchString(info.Name) || !versionPattern.MatchString(info.Version) || protocol != "1.1" {
+		return errors.New("plugin.json must specify a valid name, version, and protocol 1.1")
 	}
 	expectedTag := "v" + info.Version
 	if hasTag && tag != expectedTag {
@@ -88,7 +88,7 @@ func build(dist, tag string, hasTag bool) error {
 	}
 	digest := sha256.Sum256(manifest)
 	result := release{
-		Name: info.Name, Version: info.Version, Protocol: protocol, MinCore: "v0.50.0",
+		Name: info.Name, Version: info.Version, Protocol: protocol, MinCore: "v0.51.0",
 		Source: "official", ManifestSHA256: hex.EncodeToString(digest[:]),
 		Artifacts: make([]artifact, 0, len(platforms)),
 	}

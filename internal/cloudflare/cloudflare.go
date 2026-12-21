@@ -4,15 +4,19 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type cloudflare struct{ transport }
+
+const pageSize = 50
 
 type cloudflareZone struct {
 	ID      string `json:"id"`
@@ -48,15 +52,30 @@ type cloudflareDNS struct {
 
 func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, args json.RawMessage, _ string) (json.RawMessage, error) {
 	switch tool {
-	case "preview_delete_dns_record":
+	case "delete_dns_record", "preview_delete_dns_record":
 		var input struct {
-			ZoneID   string `json:"zoneId"`
-			RecordID string `json:"recordId"`
+			ID       json.RawMessage `json:"id"`
+			ZoneID   json.RawMessage `json:"zoneId"`
+			RecordID json.RawMessage `json:"recordId"`
 		}
 		if err := decodeArgs(args, &input); err != nil {
 			return nil, err
 		}
-		return c.dns(ctx, cred, tool, input.ZoneID, input.RecordID, cloudflareDNS{}, 1)
+		var zone, record string
+		if len(input.ID) != 0 {
+			var id string
+			if len(input.ZoneID) != 0 || len(input.RecordID) != 0 || json.Unmarshal(input.ID, &id) != nil {
+				return nil, ErrInput
+			}
+			var found bool
+			zone, record, found = strings.Cut(id, "/")
+			if !found {
+				return nil, ErrInput
+			}
+		} else if json.Unmarshal(input.ZoneID, &zone) != nil || json.Unmarshal(input.RecordID, &record) != nil {
+			return nil, ErrInput
+		}
+		return c.dns(ctx, cred, tool, zone, record, cloudflareDNS{}, 1)
 	case "get_zone_settings", "set_ssl_mode", "set_always_use_https", "set_origin_pull",
 		"issue_origin_certificate", "list_origin_certificates", "preview_revoke_origin_certificate", "revoke_origin_certificate":
 		return c.tls(ctx, cred, tool, args)
@@ -71,6 +90,9 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 	}
 	if err := decodeArgs(args, &input); err != nil {
 		return nil, err
+	}
+	if tool == "list_resources" {
+		return c.resources(ctx, cred, input.Kind, input.Cursor)
 	}
 	page, err := nextPage(input.Cursor)
 	if err != nil {
@@ -111,43 +133,139 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 			return nil, ErrInput
 		}
 		return c.billing(ctx, cred, input.AccountID)
-	case "list_resources":
-		if input.Kind != "" && input.Kind != "domain" {
-			return nil, ErrInput
-		}
-		zones, response, err := c.zones(ctx, cred, page)
-		if err != nil {
-			return nil, err
-		}
-		view := OpsResources{Status: "ok", Total: response.Info.Total, Rows: make([]OpsResource, 0, len(zones))}
-		for _, zone := range zones {
-			view.Rows = append(view.Rows, OpsResource{ID: zone.ID, Name: zone.Name, State: zone.Status, Kind: "domain", Actions: []string{}})
-		}
-		if page < response.Info.Pages {
-			view.Next = strconv.Itoa(page + 1)
-		}
-		return json.Marshal(view)
-	case "list_dns_records", "get_dns_record", "create_dns_record", "update_dns_record", "delete_dns_record":
+	case "list_dns_records", "get_dns_record", "create_dns_record", "update_dns_record":
 		return c.dns(ctx, cred, tool, input.ZoneID, input.RecordID, input.cloudflareDNS, page)
 	default:
 		return nil, ErrUnknownTool
 	}
 }
 
+func (c cloudflare) resources(ctx context.Context, cred *OpsCredential, kind, cursor string) (json.RawMessage, error) {
+	if kind != "" && kind != "domain" && kind != "dns_record" {
+		return nil, ErrInput
+	}
+	zoneCursor, zoneIndex, dnsPage := cursor, 0, 1
+	if parts := strings.Split(cursor, ":"); len(parts) != 1 {
+		if kind == "domain" || len(parts) != 3 || parts[0] == "" || parts[2] == "" {
+			return nil, ErrInput
+		}
+		var err error
+		zoneCursor = parts[0]
+		zoneIndex, err = strconv.Atoi(parts[1])
+		if err != nil || zoneIndex < 0 || zoneIndex >= pageSize {
+			return nil, ErrInput
+		}
+		dnsPage, err = nextPage(parts[2])
+		if err != nil {
+			return nil, err
+		}
+	}
+	zonePage, err := nextPage(zoneCursor)
+	if err != nil {
+		return nil, err
+	}
+	zones, response, err := c.zones(ctx, cred, zonePage)
+	if err != nil {
+		return nil, err
+	}
+	view := OpsResources{Status: "ok", Rows: []OpsResource{}}
+	if zonePage < response.Info.Pages && zonePage < maxPage {
+		view.Next = strconv.Itoa(zonePage + 1)
+	}
+	if kind == "domain" {
+		view.Total = response.Info.Total
+		for _, zone := range zones {
+			view.Rows = append(view.Rows, zoneResource(zone))
+		}
+		return json.Marshal(view)
+	}
+	if zoneIndex >= len(zones) {
+		return json.Marshal(view)
+	}
+
+	// Fetch one DNS page for one zone. The cursor resumes that zone or moves to the next one.
+	zone := zones[zoneIndex]
+	if !validPathID(zone.ID) {
+		return nil, errBadReply
+	}
+	if kind == "" && dnsPage == 1 {
+		view.Rows = append(view.Rows, zoneResource(zone))
+	}
+	if zoneIndex+1 < len(zones) {
+		view.Next = fmt.Sprintf("%d:%d:1", zonePage, zoneIndex+1)
+	}
+	var records []struct {
+		ID, Name, Type string
+		ZoneID         string `json:"zone_id"`
+	}
+	dns, err := c.dnsRecords(ctx, cred, zone.ID, dnsPage, &records)
+	dnsRows := make([]OpsResource, 0, len(records))
+	if err == nil {
+		for _, record := range records {
+			if !validPathID(record.ID) || (record.ZoneID != "" && record.ZoneID != zone.ID) ||
+				strings.TrimSpace(record.Name) == "" || strings.TrimSpace(record.Type) == "" {
+				err = errBadReply
+				break
+			}
+			dnsRows = append(dnsRows, OpsResource{
+				ID: zone.ID + "/" + record.ID, Kind: "dns_record", Name: record.Name + " · " + record.Type,
+				Actions: []string{"delete"},
+			})
+		}
+	}
+	if err != nil {
+		if kind == "dns_record" {
+			return nil, err
+		}
+		view.Status = "partial"
+		view.Code = toolFailure(err, false).Error()
+		return json.Marshal(view)
+	}
+	view.Rows = append(view.Rows, dnsRows...)
+	if response.Info.Total == 1 {
+		view.Total = dns.Info.Total
+		if kind == "" {
+			view.Total++
+		}
+	}
+	if dnsPage < dns.Info.Pages && dnsPage < maxPage {
+		view.Next = fmt.Sprintf("%d:%d:%d", zonePage, zoneIndex, dnsPage+1)
+	}
+	return json.Marshal(view)
+}
+
+func zoneResource(zone cloudflareZone) OpsResource {
+	return OpsResource{ID: zone.ID, Name: zone.Name, State: zone.Status, Kind: "domain", Actions: []string{}}
+}
+
 func validPathID(id string) bool {
-	return id != "" && len(id) <= 255 && id != "." && id != ".." && !strings.ContainsAny(id, "/\\?#%")
+	if id == "" || len(id) > 255 || id == "." || id == ".." || strings.ContainsAny(id, "/\\?#%") {
+		return false
+	}
+	return strings.IndexFunc(id, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) == -1
 }
 
 func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, record string, input cloudflareDNS, page int) (json.RawMessage, error) {
 	if !validPathID(zone) {
 		return nil, ErrInput
 	}
+	if tool == "list_dns_records" {
+		result, err := c.dnsRecords(ctx, cred, zone, page, nil)
+		if err != nil {
+			return nil, err
+		}
+		next := ""
+		if page < result.Info.Pages && page < maxPage {
+			next = strconv.Itoa(page + 1)
+		}
+		return json.Marshal(map[string]any{"rows": result.Result, "next": next, "total": result.Info.Total})
+	}
 	base := "/zones/" + url.PathEscape(zone) + "/dns_records"
 	path, method := base, http.MethodGet
 	var body []byte
 	switch tool {
-	case "list_dns_records":
-		path += "?per_page=50&page=" + strconv.Itoa(page)
 	case "create_dns_record":
 		if input.Name == "" || input.Type == "" || input.Content == "" {
 			return nil, ErrInput
@@ -175,17 +293,15 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 	if err != nil {
 		return nil, err
 	}
-	switch tool {
-	case "preview_delete_dns_record":
+	if tool == "preview_delete_dns_record" {
 		return dnsDeletionPreview(result.Result, zone, record)
-	case "list_dns_records":
-		next := ""
-		if page < result.Info.Pages {
-			next = strconv.Itoa(page + 1)
-		}
-		return json.Marshal(map[string]any{"rows": result.Result, "next": next, "total": result.Info.Total})
 	}
 	return result.Result, nil
+}
+
+func (c cloudflare) dnsRecords(ctx context.Context, cred *OpsCredential, zone string, page int, records any) (cloudflareResponse, error) {
+	path := fmt.Sprintf("/zones/%s/dns_records?per_page=%d&page=%d", url.PathEscape(zone), pageSize, page)
+	return c.json(ctx, cred, http.MethodGet, path, nil, records)
 }
 
 func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessage, error) {
@@ -218,7 +334,8 @@ func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessa
 
 func (c cloudflare) zones(ctx context.Context, cred *OpsCredential, page int) ([]cloudflareZone, cloudflareResponse, error) {
 	var zones []cloudflareZone
-	response, err := c.json(ctx, cred, http.MethodGet, "/zones?per_page=50&page="+strconv.Itoa(page), nil, &zones)
+	path := fmt.Sprintf("/zones?per_page=%d&page=%d", pageSize, page)
+	response, err := c.json(ctx, cred, http.MethodGet, path, nil, &zones)
 	return zones, response, err
 }
 

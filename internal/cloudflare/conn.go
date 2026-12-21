@@ -130,12 +130,14 @@ func moneyMinor(value json.Number, scale int64, currency string) *Money {
 	return &Money{AmountMinor: whole.Int64(), Currency: currency}
 }
 
+const maxPage = 10000
+
 func nextPage(cursor string) (int, error) {
 	if cursor == "" {
 		return 1, nil
 	}
 	page, err := strconv.Atoi(cursor)
-	if err != nil || page <= 0 || page > 10000 {
+	if err != nil || page <= 0 || page > maxPage {
 		return 0, ErrInput
 	}
 	return page, nil

@@ -30,14 +30,22 @@
   {
     "name": "list_resources",
     "label": {
-      "zh": "查看域名",
-      "en": "List zones"
+      "zh": "查看域名与解析记录",
+      "en": "List zones and DNS records"
     },
     "inputSchema": {
       "type": "object",
       "properties": {
         "cursor": {
           "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "",
+            "domain",
+            "dns_record"
+          ]
         }
       },
       "additionalProperties": false
@@ -177,13 +185,43 @@
         },
         "recordId": {
           "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Opaque DNS record ID from list_resources"
         }
       },
-      "required": [
-        "zoneId",
-        "recordId"
-      ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "id"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "zoneId"
+                ]
+              },
+              {
+                "required": [
+                  "recordId"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "zoneId",
+            "recordId"
+          ],
+          "not": {
+            "required": ["id"]
+          }
+        }
+      ]
     }
   },
   {
@@ -200,13 +238,43 @@
         },
         "recordId": {
           "type": "string"
+        },
+        "id": {
+          "type": "string",
+          "description": "Opaque DNS record ID from list_resources"
         }
       },
-      "required": [
-        "zoneId",
-        "recordId"
-      ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "id"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "zoneId"
+                ]
+              },
+              {
+                "required": [
+                  "recordId"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "zoneId",
+            "recordId"
+          ],
+          "not": {
+            "required": ["id"]
+          }
+        }
+      ]
     }
   },
   {
