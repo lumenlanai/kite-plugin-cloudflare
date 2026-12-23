@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "cloudflare",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Sites, DNS and usage costs",
   "author": {
     "name": "Lumenlan"
@@ -10,7 +10,7 @@
   "repository": "https://github.com/lumenlanai/kite-plugin-cloudflare",
   "extensions": {
     "com.lumenlan.kite": {
-      "protocol": "1.1",
+      "protocol": "1.2",
       "toolPrefix": "cloudflare",
       "displayName": {
         "zh": "Cloudflare",
@@ -20,23 +20,96 @@
       "hosts": [
         "api.cloudflare.com"
       ],
-      "credentials": {
-        "type": "api_token",
-        "fields": [
-          {
-            "key": "token",
-            "label": {
-              "zh": "令牌",
-              "en": "Token"
-            },
-            "secret": true,
-            "vaultField": "secret"
+      "connect": {
+        "site": {
+          "id": "cloudflare",
+          "name": {
+            "zh": "Cloudflare",
+            "en": "Cloudflare"
           }
-        ],
-        "help": {
-          "zh": "使用有域名和解析权限的 API 令牌。读取费用需要账单读取权限。设置加密和回源认证、签发证书需要相应域名的设置及 SSL 证书编辑权限。",
-          "en": "Use an API token with zone and DNS access. Usage costs require Billing Read. Changing HTTPS and managing certificates require Zone Settings and SSL and Certificates permissions."
-        }
+        },
+        "methods": [
+          {
+            "id": "token",
+            "type": "secret",
+            "label": {
+              "zh": "API 令牌",
+              "en": "API token"
+            },
+            "help": {
+              "zh": "填个人资料里建的用户令牌，账号令牌不能用。",
+              "en": "Enter a user token made in your profile. Account tokens don’t work."
+            },
+            "guide": {
+              "ways": [
+                {
+                  "title": {
+                    "zh": "手动",
+                    "en": "By hand"
+                  },
+                  "steps": [
+                    {
+                      "text": {
+                        "zh": "打开新建令牌页。链接会预先选好名字和权限。",
+                        "en": "Open the new token page. The link fills in the name and permissions."
+                      },
+                      "link": {
+                        "label": {
+                          "zh": "打开新建令牌页",
+                          "en": "Open the token page"
+                        },
+                        "url": "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone_settings%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22ssl_and_certificates%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22billing%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=Kite"
+                      }
+                    },
+                    {
+                      "text": {
+                        "zh": "核对下面 5 项权限都在，范围是全部账号和全部域名。缺哪一项就手动加上。",
+                        "en": "Check that these 5 permissions are there, for all accounts and all zones. Add any that are missing."
+                      },
+                      "code": {
+                        "zh": "Zone Read\nDNS Edit\nZone Settings Edit\nSSL and Certificates Edit\nBilling Read",
+                        "en": "Zone Read\nDNS Edit\nZone Settings Edit\nSSL and Certificates Edit\nBilling Read"
+                      }
+                    },
+                    {
+                      "text": {
+                        "zh": "点「Continue to summary」，再点「Create token」。把显示的令牌填到这个页面，它只显示这一次。",
+                        "en": "Select Continue to summary, then Create token. Enter the token on this page. It’s shown only once."
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "credentialType": "api_token",
+            "fields": [
+              {
+                "key": "token",
+                "label": {
+                  "zh": "令牌",
+                  "en": "Token"
+                },
+                "secret": true,
+                "vaultField": "secret"
+              }
+            ],
+            "delivery": {
+              "mode": "proxy",
+              "hosts": [
+                "api.cloudflare.com"
+              ],
+              "header": {
+                "name": "Authorization",
+                "prefix": "Bearer ",
+                "field": "token"
+              }
+            },
+            "account": {
+              "url": "https://api.cloudflare.com/client/v4/user/tokens/verify",
+              "field": "result.account"
+            }
+          }
+        ]
       },
       "tools": {
         "get_account": {

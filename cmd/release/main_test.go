@@ -13,7 +13,7 @@ import (
 
 func TestBuildRelease(t *testing.T) {
 	t.Chdir(t.TempDir())
-	manifest := []byte("{\n  \"name\": \"sample\", \"version\": \"1.2.3\",\n  \"extensions\": {\"com.lumenlan.kite\": {\"protocol\": \"1.1\"}}\n}\n")
+	manifest := []byte("{\n  \"name\": \"sample\", \"version\": \"1.2.3\",\n  \"extensions\": {\"com.lumenlan.kite\": {\"protocol\": \"1.2\"}}\n}\n")
 	if err := os.WriteFile("plugin.json", manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +50,8 @@ func TestBuildRelease(t *testing.T) {
 	if err := json.Unmarshal(raw, &output); err != nil {
 		t.Fatal(err)
 	}
-	if output.Name != "sample" || output.Version != "1.2.3" || output.Protocol != "1.1" ||
-		output.MinCore != "v0.51.0" || output.Source != "official" ||
+	if output.Name != "sample" || output.Version != "1.2.3" || output.Protocol != "1.2" ||
+		output.MinCore != "v0.52.0" || output.Source != "official" ||
 		output.ManifestSHA256 != fmt.Sprintf("%x", sha256.Sum256(manifest)) ||
 		len(output.Artifacts) != len(expectedPlatforms) {
 		t.Fatalf("invalid release: %s", raw)
