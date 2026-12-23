@@ -71,7 +71,7 @@ func toolFailure(err error, hasFrozenPreview bool) error {
 		return toolError("not_found")
 	case errors.As(err, &upstream):
 		switch upstream.VendorCode {
-		case "ops_readback_mismatch":
+		case "ops_readback_mismatch", "credential_rejected":
 			return toolError(upstream.VendorCode)
 		case "AccessDenied", "InvalidAccessKey", "SignatureDoesNotMatch", "OperationDenied.AccountWeakVerified":
 			return toolError("ops_permission_denied")

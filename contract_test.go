@@ -38,7 +38,20 @@ func TestContract(t *testing.T) {
 	}
 	contract.Run(t, contract.Options{
 		Root: ".",
+		// The service still answers 200 for a token that has expired.
+		Upstream: upstreamFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(`{"success":true,"result":{"status":"expired"}}`))}, nil
+		}),
 		Calls: []contract.Call{
+			{
+				Server: "cloudflare", Tool: "get_account", Meta: meta,
+				Check: func(t *testing.T, result json.RawMessage, err error) {
+					if err != nil || !strings.Contains(string(result), `"code":"credential_rejected"`) {
+						t.Fatalf("expired token returned %s (%v)", result, err)
+					}
+				},
+			},
 			{
 				Server: "cloudflare", Tool: "get_dns_record",
 				Arguments: json.RawMessage(`{"zoneId":"zone-fixture"}`),

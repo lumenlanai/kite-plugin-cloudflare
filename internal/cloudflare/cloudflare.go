@@ -107,7 +107,7 @@ func (c cloudflare) Call(ctx context.Context, tool string, args json.RawMessage,
 			return nil, err
 		}
 		if token.Status != "active" {
-			return nil, &UpstreamError{Status: http.StatusUnauthorized}
+			return nil, &UpstreamError{Status: http.StatusUnauthorized, VendorCode: "credential_rejected"}
 		}
 		zones, _, err := c.zones(ctx, 1)
 		if err != nil {

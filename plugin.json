@@ -105,7 +105,7 @@
               }
             },
             "account": {
-              "url": "https://api.cloudflare.com/client/v4/user/tokens/verify",
+              "url": "https://api.cloudflare.com/client/v4/zones?per_page=1",
               "field": "result.account"
             }
           }
