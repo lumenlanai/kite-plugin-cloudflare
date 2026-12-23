@@ -50,7 +50,7 @@ type cloudflareDNS struct {
 	Proxied *bool  `json:"proxied,omitempty"`
 }
 
-func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, args json.RawMessage, _ string) (json.RawMessage, error) {
+func (c cloudflare) Call(ctx context.Context, tool string, args json.RawMessage, _ string) (json.RawMessage, error) {
 	switch tool {
 	case "delete_dns_record", "preview_delete_dns_record":
 		var input struct {
@@ -75,10 +75,10 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 		} else if json.Unmarshal(input.ZoneID, &zone) != nil || json.Unmarshal(input.RecordID, &record) != nil {
 			return nil, ErrInput
 		}
-		return c.dns(ctx, cred, tool, zone, record, cloudflareDNS{}, 1)
+		return c.dns(ctx, tool, zone, record, cloudflareDNS{}, 1)
 	case "get_zone_settings", "set_ssl_mode", "set_always_use_https", "set_origin_pull",
 		"issue_origin_certificate", "list_origin_certificates", "preview_revoke_origin_certificate", "revoke_origin_certificate":
-		return c.tls(ctx, cred, tool, args)
+		return c.tls(ctx, tool, args)
 	}
 	var input struct {
 		cloudflareDNS
@@ -92,7 +92,7 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 		return nil, err
 	}
 	if tool == "list_resources" {
-		return c.resources(ctx, cred, input.Kind, input.Cursor)
+		return c.resources(ctx, input.Kind, input.Cursor)
 	}
 	page, err := nextPage(input.Cursor)
 	if err != nil {
@@ -103,13 +103,13 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 		var token struct {
 			Status string `json:"status"`
 		}
-		if _, err := c.json(ctx, cred, http.MethodGet, "/user/tokens/verify", nil, &token); err != nil {
+		if _, err := c.json(ctx, http.MethodGet, "/user/tokens/verify", nil, &token); err != nil {
 			return nil, err
 		}
 		if token.Status != "active" {
-			return nil, &UpstreamError{Status: http.StatusUnauthorized}
+			return nil, &UpstreamError{Status: http.StatusUnauthorized, VendorCode: "credential_rejected"}
 		}
-		zones, _, err := c.zones(ctx, cred, 1)
+		zones, _, err := c.zones(ctx, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -120,7 +120,7 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 		return json.Marshal(map[string]string{"account": account})
 	case "get_billing":
 		if input.AccountID == "" {
-			zones, _, err := c.zones(ctx, cred, 1)
+			zones, _, err := c.zones(ctx, 1)
 			if err != nil {
 				return nil, err
 			}
@@ -132,15 +132,15 @@ func (c cloudflare) Call(ctx context.Context, cred *OpsCredential, tool string, 
 		if !validPathID(input.AccountID) {
 			return nil, ErrInput
 		}
-		return c.billing(ctx, cred, input.AccountID)
+		return c.billing(ctx, input.AccountID)
 	case "list_dns_records", "get_dns_record", "create_dns_record", "update_dns_record":
-		return c.dns(ctx, cred, tool, input.ZoneID, input.RecordID, input.cloudflareDNS, page)
+		return c.dns(ctx, tool, input.ZoneID, input.RecordID, input.cloudflareDNS, page)
 	default:
 		return nil, ErrUnknownTool
 	}
 }
 
-func (c cloudflare) resources(ctx context.Context, cred *OpsCredential, kind, cursor string) (json.RawMessage, error) {
+func (c cloudflare) resources(ctx context.Context, kind, cursor string) (json.RawMessage, error) {
 	if kind != "" && kind != "domain" && kind != "dns_record" {
 		return nil, ErrInput
 	}
@@ -164,7 +164,7 @@ func (c cloudflare) resources(ctx context.Context, cred *OpsCredential, kind, cu
 	if err != nil {
 		return nil, err
 	}
-	zones, response, err := c.zones(ctx, cred, zonePage)
+	zones, response, err := c.zones(ctx, zonePage)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (c cloudflare) resources(ctx context.Context, cred *OpsCredential, kind, cu
 		ID, Name, Type string
 		ZoneID         string `json:"zone_id"`
 	}
-	dns, err := c.dnsRecords(ctx, cred, zone.ID, dnsPage, &records)
+	dns, err := c.dnsRecords(ctx, zone.ID, dnsPage, &records)
 	dnsRows := make([]OpsResource, 0, len(records))
 	if err == nil {
 		for _, record := range records {
@@ -247,12 +247,12 @@ func validPathID(id string) bool {
 	}) == -1
 }
 
-func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, record string, input cloudflareDNS, page int) (json.RawMessage, error) {
+func (c cloudflare) dns(ctx context.Context, tool, zone, record string, input cloudflareDNS, page int) (json.RawMessage, error) {
 	if !validPathID(zone) {
 		return nil, ErrInput
 	}
 	if tool == "list_dns_records" {
-		result, err := c.dnsRecords(ctx, cred, zone, page, nil)
+		result, err := c.dnsRecords(ctx, zone, page, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -286,7 +286,7 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 	if method == http.MethodPost || method == http.MethodPatch {
 		body, _ = json.Marshal(input)
 	}
-	result, err := c.json(ctx, cred, method, path, body, nil)
+	result, err := c.json(ctx, method, path, body, nil)
 	if tool == "preview_delete_dns_record" && result.httpStatus == http.StatusNotFound {
 		return nil, errDNSRecordNotFound
 	}
@@ -299,9 +299,9 @@ func (c cloudflare) dns(ctx context.Context, cred *OpsCredential, tool, zone, re
 	return result.Result, nil
 }
 
-func (c cloudflare) dnsRecords(ctx context.Context, cred *OpsCredential, zone string, page int, records any) (cloudflareResponse, error) {
+func (c cloudflare) dnsRecords(ctx context.Context, zone string, page int, records any) (cloudflareResponse, error) {
 	path := fmt.Sprintf("/zones/%s/dns_records?per_page=%d&page=%d", url.PathEscape(zone), pageSize, page)
-	return c.json(ctx, cred, http.MethodGet, path, nil, records)
+	return c.json(ctx, http.MethodGet, path, nil, records)
 }
 
 func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessage, error) {
@@ -332,20 +332,20 @@ func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessa
 	})
 }
 
-func (c cloudflare) zones(ctx context.Context, cred *OpsCredential, page int) ([]cloudflareZone, cloudflareResponse, error) {
+func (c cloudflare) zones(ctx context.Context, page int) ([]cloudflareZone, cloudflareResponse, error) {
 	var zones []cloudflareZone
 	path := fmt.Sprintf("/zones?per_page=%d&page=%d", pageSize, page)
-	response, err := c.json(ctx, cred, http.MethodGet, path, nil, &zones)
+	response, err := c.json(ctx, http.MethodGet, path, nil, &zones)
 	return zones, response, err
 }
 
-func (c cloudflare) json(ctx context.Context, cred *OpsCredential, method, path string, body []byte, result any) (cloudflareResponse, error) {
+func (c cloudflare) json(ctx context.Context, method, path string, body []byte, result any) (cloudflareResponse, error) {
 	var envelope cloudflareResponse
-	req, err := tokenRequest(ctx, method, "https://api.cloudflare.com/client/v4"+path, body, c.header, cred)
+	req, err := apiRequest(ctx, method, "https://api.cloudflare.com/client/v4"+path, body)
 	if err != nil {
 		return envelope, err
 	}
-	status, data, err := c.request(req, cred)
+	status, data, err := c.request(req)
 	envelope.httpStatus = status
 	if err != nil {
 		return envelope, err
@@ -380,16 +380,16 @@ type cloudflareUsage struct {
 	Service  string      `json:"ServiceName"`
 }
 
-func (c cloudflare) billing(ctx context.Context, cred *OpsCredential, account string) (json.RawMessage, error) {
+func (c cloudflare) billing(ctx context.Context, account string) (json.RawMessage, error) {
 	now := time.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	const date = "2006-01-02"
 	path := "/accounts/" + url.PathEscape(account) + "/billable-usage"
 	var current, last []cloudflareUsage
-	if _, err := c.json(ctx, cred, http.MethodGet, path+"?from="+monthStart.Format(date)+"&to="+now.Format(date), nil, &current); err != nil {
+	if _, err := c.json(ctx, http.MethodGet, path+"?from="+monthStart.Format(date)+"&to="+now.Format(date), nil, &current); err != nil {
 		return nil, err
 	}
-	if _, err := c.json(ctx, cred, http.MethodGet, path+"?from="+monthStart.AddDate(0, -1, 0).Format(date)+"&to="+monthStart.Format(date), nil, &last); err != nil {
+	if _, err := c.json(ctx, http.MethodGet, path+"?from="+monthStart.AddDate(0, -1, 0).Format(date)+"&to="+monthStart.Format(date), nil, &last); err != nil {
 		return nil, err
 	}
 	thisMonth, items := sumCloudflareUsage(current)

@@ -3,8 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lumenlanai/kite/pluginsdk/contract"
@@ -14,9 +17,8 @@ import (
 
 func TestContract(t *testing.T) {
 	meta := map[string]json.RawMessage{
-		server.MetaCredentials: json.RawMessage(`{"token":"contract-placeholder"}`),
-		server.MetaCallID:      json.RawMessage(`"contract"`),
-		server.MetaLocale:      json.RawMessage(`"en"`),
+		server.MetaCallID: json.RawMessage(`"contract"`),
+		server.MetaLocale: json.RawMessage(`"en"`),
 	}
 	checkInputError := func(t *testing.T, result json.RawMessage, err error) {
 		t.Helper()
@@ -36,7 +38,20 @@ func TestContract(t *testing.T) {
 	}
 	contract.Run(t, contract.Options{
 		Root: ".",
+		// The service still answers 200 for a token that has expired.
+		Upstream: upstreamFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(`{"success":true,"result":{"status":"expired"}}`))}, nil
+		}),
 		Calls: []contract.Call{
+			{
+				Server: "cloudflare", Tool: "get_account", Meta: meta,
+				Check: func(t *testing.T, result json.RawMessage, err error) {
+					if err != nil || !strings.Contains(string(result), `"code":"credential_rejected"`) {
+						t.Fatalf("expired token returned %s (%v)", result, err)
+					}
+				},
+			},
 			{
 				Server: "cloudflare", Tool: "get_dns_record",
 				Arguments: json.RawMessage(`{"zoneId":"zone-fixture"}`),
@@ -64,8 +79,8 @@ func TestResourceActionManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Protocol != "1.1" {
-		t.Fatalf("plugin protocol = %q, want 1.1", m.Protocol)
+	if m.Protocol != "1.2" {
+		t.Fatalf("plugin protocol = %q, want 1.2", m.Protocol)
 	}
 	want := map[string]*manifest.ResourceAction{
 		"delete_dns_record": {Action: "delete", Kinds: []string{"dns_record"}, Arguments: map[string]json.RawMessage{
@@ -91,3 +106,37 @@ func TestResourceActionManifest(t *testing.T) {
 		t.Fatalf("invalid action risk returned %v", err)
 	}
 }
+
+// The fake service stands behind the host: it receives the account token and
+// echoes it, and nothing the plugin returns carries it.
+func TestContractProxy(t *testing.T) {
+	const token = "contract-fixture-token"
+	var sent []string
+	contract.Run(t, contract.Options{
+		Root: ".",
+		Upstream: upstreamFunc(func(req *http.Request) (*http.Response, error) {
+			sent = append(sent, req.Method+" "+req.URL.String()+" "+req.Header.Get("Authorization"))
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(strings.ReplaceAll(`{"success":true,"result":{"id":"record-fixture","content":"TOKEN"}}`, "TOKEN", token)))}, nil
+		}),
+		Calls: []contract.Call{{
+			Server: "cloudflare", Tool: "get_dns_record", Arguments: json.RawMessage(`{"zoneId":"zone-fixture","recordId":"record-fixture"}`),
+			Check: func(t *testing.T, result json.RawMessage, err error) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(result), token) || !strings.Contains(string(result), `"content":"**********************"`) {
+					t.Fatalf("plugin returned %s", result)
+				}
+			},
+		}},
+	})
+	want := "GET https://api.cloudflare.com/client/v4/zones/zone-fixture/dns_records/record-fixture Bearer contract-fixture-token"
+	if len(sent) != 1 || sent[0] != want {
+		t.Fatalf("service received %q, want %q", sent, want)
+	}
+}
+
+type upstreamFunc func(*http.Request) (*http.Response, error)
+
+func (f upstreamFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

@@ -6,7 +6,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 )
 
 const zone = "/client/v4/zones/zone-fixture"
-const fixtureToken = "transport-placeholder"
 const certificate = `{"id":"cert-fixture","hostnames":["core.example.test"],"certificate":"public-fixture","expires_on":"2041-12-07 00:00:00 +0000 UTC"}`
 
 func TestCloudflareOriginTools(t *testing.T) {
@@ -219,7 +217,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			if recordStatus != http.StatusOK {
 				return response(recordStatus, `{"success":false,"errors":[{"code":10000,"message":"Authentication error"}]}`), nil
 			}
-			return ok(recordBody[:len(recordBody)-1] + fmt.Sprintf(`,"echo":%q}`, base64.StdEncoding.EncodeToString([]byte(fixtureToken)))), nil
+			return ok(recordBody), nil
 		case "GET " + dns + "/wrong-record":
 			return response(http.StatusBadRequest, `{"result":null,"success":false,"errors":[{"code":81044,"message":"Record does not exist."}],"messages":[]}`), nil
 		case "POST " + dns:
@@ -239,7 +237,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		{"get_account", `{}`, `{"account":"Fixture"}`},
 		{"list_resources", `{"kind":"domain"}`, `{"status":"ok","total":2,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`},
 		{"list_dns_records", `{"zoneId":"zone-fixture","cursor":"2"}`, `{"rows":[` + record + `],"next":"3","total":101}`},
-		{"get_dns_record", recordArgs, record[:len(record)-1] + `,"echo":"[已隐藏]"}`},
+		{"get_dns_record", recordArgs, record},
 		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`, record},
 		{"update_dns_record", `{"zoneId":"zone-fixture","recordId":"record-fixture","content":"192.0.2.2"}`, strings.ReplaceAll(record, "192.0.2.1", "192.0.2.2")},
 	} {
@@ -373,7 +371,7 @@ func fixturePlugin(t *testing.T, do Requester) *server.Server {
 	t.Helper()
 	plugin, err := New(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Scheme != "https" || req.URL.Hostname() != "api.cloudflare.com" ||
-			req.Header.Get("Authorization") != "Bearer "+fixtureToken {
+			req.Header.Get("Authorization") != "" {
 			t.Fatal("unexpected Cloudflare request endpoint or authorization")
 		}
 		return do(req)
@@ -404,7 +402,7 @@ func invoke(t *testing.T, plugin *server.Server, name, args string, frozenPrevie
 	if len(frozenPreview) > 0 {
 		extraMeta = fmt.Sprintf(`,%q:%s`, server.MetaPreview, frozenPreview)
 	}
-	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s,"_meta":{"com.lumenlan.kite/credentials":{"token":%q}%s}}}`, name, args, fixtureToken, extraMeta)
+	request := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s,"_meta":{"com.lumenlan.kite/callId":"fixture"%s}}}`, name, args, extraMeta)
 	raw := plugin.Handle(t.Context(), []byte(request))
 	var reply struct {
 		Result toolReply       `json:"result"`

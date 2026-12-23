@@ -6,15 +6,17 @@
 
 ## 连接 Cloudflare 账号
 
-在云鸢安装 Cloudflare 插件，在 `token` 字段填写 Cloudflare API 令牌。令牌的授权范围应限于要管理的账号和域名。
+在云鸢安装 Cloudflare 插件，填写 Cloudflare 的**用户** API 令牌（账号 API 令牌不能用）。页面上的「查看教程」会打开预选好权限的新建页。下面的权限一次给全：
 
-| 功能 | 令牌权限 |
+| 权限 | 用途 |
 | --- | --- |
-| 查看域名与解析记录 | Zone Read 和 DNS Read |
-| 新增、修改或删除解析记录 | DNS Edit |
-| 查看用量费用 | Billing Read |
-| 查看或修改 HTTPS 与回源认证设置 | 按操作授予 Zone Settings Read 或 Edit |
-| 查看或管理源站证书 | 对应域名的 SSL and Certificates 权限 |
+| Zone Read | 查看域名 |
+| DNS Edit | 查看和修改解析记录 |
+| Zone Settings Edit | HTTPS 与回源认证设置 |
+| SSL and Certificates Edit | 边缘证书与源站证书 |
+| Billing Read | 查看用量费用 |
+
+插件拿不到你的令牌，每次请求由云鸢带上。
 
 签发证书需要公开的证书签名请求，以及与请求一致的主机名列表。
 
