@@ -31,10 +31,11 @@ type cloudflareSetting struct {
 }
 
 type cloudflareOriginCertificate struct {
-	ID          string   `json:"id"`
-	Certificate string   `json:"certificate,omitempty"`
-	Hostnames   []string `json:"hostnames,omitempty"`
-	ExpiresOn   string   `json:"expires_on,omitempty"`
+	ID          string       `json:"id"`
+	Certificate string       `json:"certificate,omitempty"`
+	Hostnames   []string     `json:"hostnames,omitempty"`
+	ExpiresOn   string       `json:"expires_on,omitempty"`
+	Created     []OpsCreated `json:"created,omitempty"`
 }
 
 func (c cloudflare) tls(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
@@ -216,11 +217,8 @@ func (c cloudflare) issueOriginCertificate(ctx context.Context, in cloudflareTLS
 		return nil, err
 	}
 	if !validPathID(cert.ID) || cert.Certificate == "" {
-		// The POST succeeded, so a certificate may exist.
-		return nil, errUncertainOutcome
+		return nil, errBadReply
 	}
-	return json.Marshal(struct {
-		cloudflareOriginCertificate
-		Created []OpsCreated `json:"created"`
-	}{cert, []OpsCreated{{Kind: "certificate", ID: cert.ID}}})
+	cert.Created = []OpsCreated{{Kind: "certificate", ID: cert.ID}}
+	return json.Marshal(cert)
 }

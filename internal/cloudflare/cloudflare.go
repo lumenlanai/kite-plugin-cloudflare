@@ -316,8 +316,7 @@ func createdDNSRecord(raw json.RawMessage, zone string) (json.RawMessage, error)
 	}
 	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &record) != nil ||
 		!validPathID(record.ID) || (record.ZoneID != "" && record.ZoneID != zone) {
-		// The POST succeeded, so a record may exist.
-		return nil, errUncertainOutcome
+		return nil, errBadReply
 	}
 	created, err := json.Marshal([]OpsCreated{{Kind: "dns_record", ID: zone + "/" + record.ID}})
 	if err != nil {
