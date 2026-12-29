@@ -162,9 +162,6 @@
         "create_dns_record": {
           "server": "cloudflare",
           "risk": "write",
-          "creates": [
-            "dns_record"
-          ],
           "label": {
             "zh": "添加解析记录",
             "en": "Create DNS record"
@@ -246,9 +243,6 @@
         "issue_origin_certificate": {
           "server": "cloudflare",
           "risk": "write",
-          "creates": [
-            "certificate"
-          ],
           "label": {
             "zh": "签发源站证书",
             "en": "Issue origin certificate"
