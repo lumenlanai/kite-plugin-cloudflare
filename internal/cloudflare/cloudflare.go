@@ -296,12 +296,34 @@ func (c cloudflare) dns(ctx context.Context, tool, zone, record string, input cl
 	if tool == "preview_delete_dns_record" {
 		return dnsDeletionPreview(result.Result, zone, record)
 	}
+	if tool == "create_dns_record" {
+		return createdDNSRecord(result.Result, zone)
+	}
 	return result.Result, nil
 }
 
 func (c cloudflare) dnsRecords(ctx context.Context, zone string, page int, records any) (cloudflareResponse, error) {
 	path := fmt.Sprintf("/zones/%s/dns_records?per_page=%d&page=%d", url.PathEscape(zone), pageSize, page)
 	return c.json(ctx, http.MethodGet, path, nil, records)
+}
+
+// createdDNSRecord keeps every field of the reply and adds the new record's ID.
+func createdDNSRecord(raw json.RawMessage, zone string) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	var record struct {
+		ID     string `json:"id"`
+		ZoneID string `json:"zone_id"`
+	}
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &record) != nil ||
+		!validPathID(record.ID) || (record.ZoneID != "" && record.ZoneID != zone) {
+		return nil, errBadReply
+	}
+	created, err := json.Marshal([]OpsCreated{{Kind: "dns_record", ID: zone + "/" + record.ID}})
+	if err != nil {
+		return nil, err
+	}
+	fields["created"] = created
+	return json.Marshal(fields)
 }
 
 func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessage, error) {
@@ -325,6 +347,7 @@ func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessa
 		Summary: LocalText{ZH: "删除解析记录", EN: "Delete DNS record"},
 		Lines:   []LocalText{},
 		Deletes: []OpsPreviewItem{{
+			ID:     zone + "/" + target.ID,
 			Kind:   "dns_record",
 			Name:   target.Name,
 			Detail: &LocalText{ZH: target.Type + "，" + target.Content, EN: target.Type + ", " + target.Content},

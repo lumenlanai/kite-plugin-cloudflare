@@ -159,14 +159,14 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 		`{"zoneId":"zone-fixture","csr":"invalid","hostnames":["core.example.test"],"validityDays":5475}`, "mcp_input_invalid")
 	issued := success(t, plugin, "issue_origin_certificate", fmt.Sprintf(
 		`{"zoneId":"zone-fixture","csr":%s,"hostnames":["core.example.test"],"validityDays":5475}`, csrJSON))
-	assertJSON(t, issued, certificate)
+	assertJSON(t, issued, strings.TrimSuffix(certificate, "}")+`,"created":[{"kind":"certificate","id":"cert-fixture"}]}`)
 	listed := success(t, plugin, "list_origin_certificates", `{"zoneId":"zone-fixture","cursor":"2"}`)
 	assertJSON(t, listed, `{"rows":[`+certificate+`],"next":"","total":0}`)
 	const certArgs = `{"certId":"cert-fixture"}`
 	preview := success(t, plugin, "preview_revoke_origin_certificate", certArgs)
 	assertJSON(t, preview, `{"summary":{"zh":"吊销源站证书","en":"Revoke origin certificate"},`+
 		`"lines":[{"zh":"core.example.test","en":"core.example.test"}],`+
-		`"deletes":[{"kind":"certificate","name":"cert-fixture"}],"previewHash":""}`)
+		`"deletes":[{"id":"cert-fixture","kind":"certificate","name":"cert-fixture"}],"previewHash":""}`)
 	if certificates != 1 || requests[len(requests)-1] != "GET /client/v4/certificates/cert-fixture" {
 		t.Fatalf("revoke preview must only read: %q", requests)
 	}
@@ -238,7 +238,8 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		{"list_resources", `{"kind":"domain"}`, `{"status":"ok","total":2,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`},
 		{"list_dns_records", `{"zoneId":"zone-fixture","cursor":"2"}`, `{"rows":[` + record + `],"next":"3","total":101}`},
 		{"get_dns_record", recordArgs, record},
-		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`, record},
+		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`,
+			strings.TrimSuffix(record, "}") + `,"created":[{"kind":"dns_record","id":"zone-fixture/record-fixture"}]}`},
 		{"update_dns_record", `{"zoneId":"zone-fixture","recordId":"record-fixture","content":"192.0.2.2"}`, strings.ReplaceAll(record, "192.0.2.1", "192.0.2.2")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -267,7 +268,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		const tool = "preview_delete_dns_record"
 		const combined = `{"id":"zone-fixture/record-fixture"}`
 		const wantPreview = `{"summary":{"zh":"删除解析记录","en":"Delete DNS record"},"lines":[],` +
-			`"deletes":[{"kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
+			`"deletes":[{"id":"zone-fixture/record-fixture","kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
 
 		readsBefore := dnsReads
 		preview := success(t, plugin, tool, recordArgs)
@@ -325,6 +326,19 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 			t.Fatalf("expected a second DNS delete for the same target, got %d", dnsDeletes)
 		}
 	})
+	const createArgs = `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1"}`
+	for _, test := range []struct{ name, result string }{
+		{"empty_id", strings.Replace(record, "record-fixture", "", 1)},
+		{"path_id", strings.Replace(record, "record-fixture", "other/record", 1)},
+		{"wrong_zone", strings.Replace(record, `"zone_id":"zone-fixture"`, `"zone_id":"other-zone"`, 1)},
+		{"not_an_object", `[]`},
+		{"null", `null`},
+	} {
+		t.Run("create_dns_record "+test.name, func(t *testing.T) {
+			plugin := fixturePlugin(t, func(*http.Request) (*http.Response, error) { return ok(test.result), nil })
+			assertCode(t, plugin, "create_dns_record", createArgs, "ops_upstream_rejected")
+		})
+	}
 	billing := success(t, plugin, "get_billing", `{}`)
 	for _, want := range []string{`"status":"ok"`, `"monthToDate":{"amountMinor":113,"currency":"USD"}`, `"lastMonth":{"amountMinor":113,"currency":"USD"}`, `"label":"DNS"`} {
 		if !strings.Contains(string(billing), want) {

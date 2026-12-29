@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lumenlanai/kite-plugin-cloudflare/internal/cloudflare"
 	"github.com/lumenlanai/kite/pluginsdk/contract"
 	"github.com/lumenlanai/kite/pluginsdk/manifest"
 	"github.com/lumenlanai/kite/pluginsdk/server"
@@ -79,8 +81,31 @@ func TestResourceActionManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Protocol != "1.2" {
-		t.Fatalf("plugin protocol = %q, want 1.2", m.Protocol)
+	if m.Protocol != "1.3" {
+		t.Fatalf("plugin protocol = %q, want 1.3", m.Protocol)
+	}
+	if want := (manifest.LocalText{ZH: "网站、DNS 与用量费用", EN: "Sites, DNS and usage costs"}); m.Extension.Description != want {
+		t.Fatalf("plugin description = %+v, want %+v", m.Extension.Description, want)
+	}
+	for tool, kind := range map[string]string{"create_dns_record": "dns_record", "issue_origin_certificate": "certificate"} {
+		if creates := m.Tools[tool].Creates; !slices.Equal(creates, []string{kind}) {
+			t.Fatalf("%s creates %v, want [%s]", tool, creates, kind)
+		}
+	}
+	plugin, err := cloudflare.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := plugin.Handle(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`))
+	var initialized struct {
+		Result struct {
+			ServerInfo struct {
+				Version string `json:"version"`
+			} `json:"serverInfo"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &initialized); err != nil || initialized.Result.ServerInfo.Version != m.Version {
+		t.Fatalf("server version differs from manifest %s: %s (%v)", m.Version, raw, err)
 	}
 	want := map[string]*manifest.ResourceAction{
 		"delete_dns_record": {Action: "delete", Kinds: []string{"dns_record"}, Arguments: map[string]json.RawMessage{
