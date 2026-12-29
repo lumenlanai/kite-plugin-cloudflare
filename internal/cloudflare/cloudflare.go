@@ -296,9 +296,6 @@ func (c cloudflare) dns(ctx context.Context, tool, zone, record string, input cl
 	if tool == "preview_delete_dns_record" {
 		return dnsDeletionPreview(result.Result, zone, record)
 	}
-	if tool == "create_dns_record" {
-		return createdDNSRecord(result.Result, zone)
-	}
 	return result.Result, nil
 }
 
@@ -347,7 +344,6 @@ func dnsDeletionPreview(raw json.RawMessage, zone, record string) (json.RawMessa
 		Summary: LocalText{ZH: "删除解析记录", EN: "Delete DNS record"},
 		Lines:   []LocalText{},
 		Deletes: []OpsPreviewItem{{
-			ID:     zone + "/" + target.ID,
 			Kind:   "dns_record",
 			Name:   target.Name,
 			Detail: &LocalText{ZH: target.Type + "，" + target.Content, EN: target.Type + ", " + target.Content},
