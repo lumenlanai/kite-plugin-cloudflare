@@ -59,7 +59,7 @@ func (c cloudflare) tls(ctx context.Context, tool string, args json.RawMessage) 
 			return json.Marshal(OpsPreview{
 				Summary: LocalText{ZH: "吊销源站证书", EN: "Revoke origin certificate"},
 				Lines:   []LocalText{{ZH: names, EN: names}},
-				Deletes: []OpsPreviewItem{{Kind: "certificate", Name: cert.ID}},
+				Deletes: []OpsPreviewItem{{ID: cert.ID, Kind: "certificate", Name: cert.ID}},
 			})
 		}
 		_, err := c.json(ctx, http.MethodDelete, path, nil, &cert)
@@ -215,8 +215,12 @@ func (c cloudflare) issueOriginCertificate(ctx context.Context, in cloudflareTLS
 	if _, err := c.json(ctx, http.MethodPost, "/certificates", body, &cert); err != nil {
 		return nil, err
 	}
-	if cert.ID == "" || cert.Certificate == "" {
-		return nil, errBadReply
+	if !validPathID(cert.ID) || cert.Certificate == "" {
+		// The POST succeeded, so a certificate may exist.
+		return nil, errUncertainOutcome
 	}
-	return json.Marshal(cert)
+	return json.Marshal(struct {
+		cloudflareOriginCertificate
+		Created []OpsCreated `json:"created"`
+	}{cert, []OpsCreated{{Kind: "certificate", ID: cert.ID}}})
 }

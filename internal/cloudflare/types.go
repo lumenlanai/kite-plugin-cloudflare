@@ -86,12 +86,20 @@ type OpsQuote struct {
 }
 
 type OpsPreviewItem struct {
+	ID      string     `json:"id,omitempty"`
 	Kind    string     `json:"kind"`
 	Name    string     `json:"name"`
 	Detail  *LocalText `json:"detail,omitempty"`
 	Note    *LocalText `json:"note,omitempty"`
 	Cost    *Money     `json:"cost,omitempty"`
 	CostPer string     `json:"costPer,omitempty"`
+}
+
+// OpsCreated names a resource a call created. A deletion preview of the same
+// resource carries the same ID.
+type OpsCreated struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
 }
 
 type OpsPreview struct {

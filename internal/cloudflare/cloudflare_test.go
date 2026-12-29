@@ -124,6 +124,9 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 	}
 	var certificates int
 	var requests []string
+	// Upstream "created" fields must neither break decoding nor reach the output.
+	withCreated := func(value string) string { return strings.TrimSuffix(certificate, "}") + `,"created":` + value + "}" }
+	issueBody := withCreated(`"2026-12-01"`)
 	plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
 		route := req.Method + " " + req.URL.Path
 		requests = append(requests, route)
@@ -137,7 +140,7 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 			if req.URL.Query().Get("per_page") != "50" || req.URL.Query().Get("page") != "2" {
 				return nil, fmt.Errorf("unexpected certificate list pagination: %s", req.URL.RawQuery)
 			}
-			return ok("[" + certificate + "]"), nil
+			return ok("[" + withCreated(`[{"kind":"certificate","id":"other"}]`) + "]"), nil
 		case "POST /client/v4/certificates":
 			certificates++
 			var payload map[string]json.RawMessage
@@ -146,7 +149,7 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 				string(payload["hostnames"]) != `["core.example.test"]` || !bytes.Equal(payload["csr"], csrJSON) {
 				return nil, fmt.Errorf("unexpected certificate request")
 			}
-			return ok(certificate), nil
+			return ok(issueBody), nil
 		case "GET /client/v4/certificates/cert-fixture":
 			return ok(certificate), nil
 		case "DELETE /client/v4/certificates/cert-fixture":
@@ -159,20 +162,29 @@ func TestCloudflareOriginCertificates(t *testing.T) {
 		`{"zoneId":"zone-fixture","csr":"invalid","hostnames":["core.example.test"],"validityDays":5475}`, "mcp_input_invalid")
 	issued := success(t, plugin, "issue_origin_certificate", fmt.Sprintf(
 		`{"zoneId":"zone-fixture","csr":%s,"hostnames":["core.example.test"],"validityDays":5475}`, csrJSON))
-	assertJSON(t, issued, certificate)
+	assertJSON(t, issued, strings.TrimSuffix(certificate, "}")+`,"created":[{"kind":"certificate","id":"cert-fixture"}]}`)
 	listed := success(t, plugin, "list_origin_certificates", `{"zoneId":"zone-fixture","cursor":"2"}`)
 	assertJSON(t, listed, `{"rows":[`+certificate+`],"next":"","total":0}`)
 	const certArgs = `{"certId":"cert-fixture"}`
 	preview := success(t, plugin, "preview_revoke_origin_certificate", certArgs)
 	assertJSON(t, preview, `{"summary":{"zh":"吊销源站证书","en":"Revoke origin certificate"},`+
 		`"lines":[{"zh":"core.example.test","en":"core.example.test"}],`+
-		`"deletes":[{"kind":"certificate","name":"cert-fixture"}],"previewHash":""}`)
+		`"deletes":[{"id":"cert-fixture","kind":"certificate","name":"cert-fixture"}],"previewHash":""}`)
 	if certificates != 1 || requests[len(requests)-1] != "GET /client/v4/certificates/cert-fixture" {
 		t.Fatalf("revoke preview must only read: %q", requests)
 	}
 	assertJSON(t, success(t, plugin, "revoke_origin_certificate", certArgs), `{"id":"cert-fixture"}`)
 	if certificates != 2 {
 		t.Fatalf("expected issue and revoke, got %d certificate writes", certificates)
+	}
+	for _, body := range []string{
+		strings.Replace(certificate, "cert-fixture", "", 1),
+		strings.Replace(certificate, "cert-fixture", "other/cert", 1),
+		strings.Replace(certificate, "public-fixture", "", 1),
+	} {
+		issueBody = body
+		assertCode(t, plugin, "issue_origin_certificate", fmt.Sprintf(
+			`{"zoneId":"zone-fixture","csr":%s,"hostnames":["core.example.test"],"validityDays":5475}`, csrJSON), "ops_outcome_unknown")
 	}
 }
 
@@ -238,7 +250,8 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		{"list_resources", `{"kind":"domain"}`, `{"status":"ok","total":2,"rows":[{"id":"zone-fixture","kind":"domain","name":"example.test","state":"active","actions":[]}],"next":"2","fetchedAt":""}`},
 		{"list_dns_records", `{"zoneId":"zone-fixture","cursor":"2"}`, `{"rows":[` + record + `],"next":"3","total":101}`},
 		{"get_dns_record", recordArgs, record},
-		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`, record},
+		{"create_dns_record", `{"zoneId":"zone-fixture","name":"www.example.test","type":"A","content":"192.0.2.1","ttl":1,"proxied":false}`,
+			strings.TrimSuffix(record, "}") + `,"created":[{"kind":"dns_record","id":"zone-fixture/record-fixture"}]}`},
 		{"update_dns_record", `{"zoneId":"zone-fixture","recordId":"record-fixture","content":"192.0.2.2"}`, strings.ReplaceAll(record, "192.0.2.1", "192.0.2.2")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -267,7 +280,7 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		const tool = "preview_delete_dns_record"
 		const combined = `{"id":"zone-fixture/record-fixture"}`
 		const wantPreview = `{"summary":{"zh":"删除解析记录","en":"Delete DNS record"},"lines":[],` +
-			`"deletes":[{"kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
+			`"deletes":[{"id":"zone-fixture/record-fixture","kind":"dns_record","name":"www.example.test","detail":{"zh":"A，192.0.2.1","en":"A, 192.0.2.1"}}]}`
 
 		readsBefore := dnsReads
 		preview := success(t, plugin, tool, recordArgs)
@@ -347,6 +360,11 @@ func TestCloudflareAccountDNSAndBilling(t *testing.T) {
 		{"connection interrupted", "", "ops_outcome_unknown", 0},
 		{"mapped 4xx", `{"success":false,"errors":[{"code":10000}]}`, "ops_permission_denied", http.StatusBadRequest},
 		{"mapped 503", `{"success":false,"errors":[{"code":10000}]}`, "ops_permission_denied", http.StatusServiceUnavailable},
+		{"empty id", `{"success":true,"result":` + strings.Replace(record, "record-fixture", "", 1) + `}`, "ops_outcome_unknown", http.StatusOK},
+		{"path id", `{"success":true,"result":` + strings.Replace(record, "record-fixture", "other/record", 1) + `}`, "ops_outcome_unknown", http.StatusOK},
+		{"wrong zone", `{"success":true,"result":` + strings.Replace(record, `"zone_id":"zone-fixture"`, `"zone_id":"other-zone"`, 1) + `}`, "ops_outcome_unknown", http.StatusOK},
+		{"not an object", `{"success":true,"result":[]}`, "ops_outcome_unknown", http.StatusOK},
+		{"null result", `{"success":true,"result":null}`, "ops_outcome_unknown", http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plugin := fixturePlugin(t, func(req *http.Request) (*http.Response, error) {
