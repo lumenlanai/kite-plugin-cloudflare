@@ -60,7 +60,7 @@ func (c cloudflare) tls(ctx context.Context, tool string, args json.RawMessage) 
 			return json.Marshal(OpsPreview{
 				Summary: LocalText{ZH: "吊销源站证书", EN: "Revoke origin certificate"},
 				Lines:   []LocalText{{ZH: names, EN: names}},
-				Deletes: []OpsPreviewItem{{ID: cert.ID, Kind: "certificate", Name: cert.ID}},
+				Deletes: []OpsPreviewItem{{Kind: "certificate", Name: cert.ID}},
 			})
 		}
 		_, err := c.json(ctx, http.MethodDelete, path, nil, &cert)
