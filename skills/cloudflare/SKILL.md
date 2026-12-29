@@ -5,7 +5,7 @@ description: Operate Cloudflare from Kite - account, usage costs, zones, DNS rec
 
 # Cloudflare in Kite
 
-Tools appear with the `cloudflare__` prefix, for example `cloudflare__list_resources`. Use only the tools you can see: a Kite setup may keep some of them for its own screens. If a tool named here is missing, say so and let the user do that step in Kite or in the Cloudflare dashboard.
+Tools appear with the `cloudflare_` prefix, for example `cloudflare_list_resources`. The short names below leave it out; call each tool by the full name shown in your current tool list. Use only the tools you can see: a Kite setup may keep some of them for its own screens. If a tool named here is missing, say so and let the user do that step in Kite or in the Cloudflare dashboard.
 
 ## Read first
 
@@ -44,7 +44,7 @@ The user's settings for this connection can require more confirmations or turn a
   - The DNS names in the request must be exactly the `hostnames` (at most 200), all inside the zone. IP, email and URI names are refused.
   - `validityDays` is one of `7`, `30`, `90`, `365`, `730`, `1095` or `5475`.
   - The reply carries the public certificate and its `id`; `created` carries the same ID.
-- `revoke_origin_certificate` takes `certId` and **cannot be undone**. Check with `list_origin_certificates` which certificate it is and that no server still uses it.
+- `revoke_origin_certificate` takes `certId` and **cannot be undone**. Use `list_origin_certificates` only to check which certificate it is; it does not show where a certificate is installed. Before revoking, check separately which certificate each origin server actually serves, or have a user who knows the deployment confirm that every origin has switched. If neither is possible, do not revoke.
 
 ## When something fails
 
