@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildRelease(t *testing.T) {
@@ -83,6 +84,7 @@ func TestBuildRelease(t *testing.T) {
 }
 
 // Kite refuses a protocol 1.3 package with tools that has no skills/<name>/SKILL.md.
+// The same source must also package to the same bytes in any time zone at any time.
 func TestPackagesCarryTheGuide(t *testing.T) {
 	raw, err := os.ReadFile("../../plugin.json")
 	if err != nil {
@@ -93,17 +95,42 @@ func TestPackagesCarryTheGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The real package recipe, with its output elsewhere and no compiling.
-	out := t.TempDir()
-	if output, err := exec.Command("make", "-C", "../..", "package", "CURDIR="+out, "GO=true").CombinedOutput(); err != nil {
-		t.Fatalf("make package: %v\n%s", err, output)
+	pack := func(zone string) string {
+		out := t.TempDir()
+		command := exec.Command("make", "-C", "../..", "package", "CURDIR="+out, "GO=true")
+		command.Env = append(os.Environ(), "TZ="+zone)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("make package: %v\n%s", err, output)
+		}
+		return filepath.Join(out, "dist")
 	}
+	first := pack("UTC")
+	time.Sleep(2 * time.Second) // zip stores times in two-second steps
+	second := pack("Asia/Shanghai")
+	stamp := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	guide := "skills/" + manifest.Name + "/SKILL.md"
 	for _, platform := range []string{"any", "darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"} {
-		archive, err := zip.OpenReader(filepath.Join(out, "dist", manifest.Name+"-"+manifest.Version+"-"+platform+".zip"))
+		filename := manifest.Name + "-" + manifest.Version + "-" + platform + ".zip"
+		original, err := os.ReadFile(filepath.Join(first, filename))
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer archive.Close()
+		repeated, err := os.ReadFile(filepath.Join(second, filename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(original, repeated) {
+			t.Fatalf("%s: packaging the same source twice produced different bytes", platform)
+		}
+		archive, err := zip.NewReader(bytes.NewReader(original), int64(len(original)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range archive.File {
+			if strings.HasPrefix(entry.Name, "./") || !entry.Modified.Equal(stamp) {
+				t.Fatalf("%s: entry %q modified %s", platform, entry.Name, entry.Modified)
+			}
+		}
 		file, err := archive.Open(guide)
 		if err != nil {
 			t.Fatalf("%s: package has no %s: %v", platform, guide, err)
