@@ -119,7 +119,10 @@ func (c cloudflare) tls(ctx context.Context, tool string, args json.RawMessage) 
 		if err != nil {
 			return nil, err
 		}
-		var certs []cloudflareOriginCertificate
+		var certs []struct {
+			cloudflareOriginCertificate
+			Created json.RawMessage `json:"created,omitempty"`
+		}
 		result, err := c.json(ctx, http.MethodGet, "/certificates?zone_id="+url.QueryEscape(in.ZoneID)+"&per_page=50&page="+strconv.Itoa(page), nil, &certs)
 		if err != nil {
 			return nil, err
