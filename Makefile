@@ -37,10 +37,6 @@ package:
 			CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -trimpath -buildvcs=false -o "$$target" .; \
 		fi; \
 		archive="$$staging/$$name-$$version-$$platform.zip"; \
-		find "$$bundle" -type d -exec chmod 0755 {} +; \
-		find "$$bundle" -type f -exec chmod 0644 {} +; \
-		find "$$bundle" -type f -path '*/bin/server*' -exec chmod 0755 {} +; \
-		TZ=UTC find "$$bundle" -exec touch -t 202001010000.00 {} +; \
-		(cd "$$bundle" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | TZ=UTC zip -q -X -@ "$$archive"); \
+		(cd "$$bundle" && zip -q -r "$$archive" .); \
 		mv "$$archive" "$$output/"; \
 	done
